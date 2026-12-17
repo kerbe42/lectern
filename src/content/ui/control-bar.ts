@@ -47,8 +47,15 @@ export class ControlBar {
   setRate(r: number) { this.rate = r; this.rateLabel.textContent = r.toFixed(1) + '×'; }
   setState(s: PlaybackState) { this.playBtn.textContent = s === 'playing' ? '⏸' : '▶'; }
   setProgress(f: number) { this.progFill.style.width = Math.round(f * 100) + '%'; }
-  setVoices(voices: SpeechSynthesisVoice[], selectedUri: string | null) {
+  /** Fill the voice menu. `note` (if any) goes first, as a line that can't be picked. */
+  setVoices(voices: SpeechSynthesisVoice[], selectedUri: string | null, note = '') {
     this.voiceSel.innerHTML = '';
+    this.voiceSel.title = note;
+    if (note) {
+      const o = document.createElement('option');
+      o.disabled = true; o.value = ''; o.textContent = note;
+      this.voiceSel.appendChild(o);
+    }
     for (const v of voices) {
       const o = document.createElement('option');
       o.value = v.voiceURI; o.textContent = `${v.name} (${v.lang})${v.localService ? '' : ' ☁'}`;

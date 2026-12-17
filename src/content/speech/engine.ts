@@ -36,6 +36,14 @@ export class SpeechEngine {
     this.map = map; this.chunks = chunks; this.voice = voice; this.rate = rate;
     this.ci = 0; this.current = 0;
   }
+  /**
+   * Use another voice without losing the place. Takes effect from the next utterance; the caller
+   * restarts the current one if the change should be heard at once.
+   */
+  setVoice(voice: SpeechSynthesisVoice | null) {
+    if (voice?.voiceURI !== this.voice?.voiceURI) this.voiceTimesWords = false;
+    this.voice = voice;
+  }
   getState() { return this.state; }
   currentToken() { return this.current; }
 

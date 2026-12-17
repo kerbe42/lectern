@@ -38,7 +38,11 @@ Pin the Simple Reader icon, open any article, click the icon and choose **Open S
 
 Simple Reader uses the voices the browser offers. By default it picks one in the page's language, preferring natural-sounding voices: Edge's **Natural** voices, or Chrome's online voices, over the built-in robotic ones (a ☁ marks online voices). Pick any other voice from the control bar and it's remembered.
 
-Edge has the best free natural voices. To add more built-in voices on Windows: **Settings → Time & Language → Speech → Manage voices → Add voices**, then restart the browser.
+**For a natural-sounding voice, use Microsoft Edge.** Its Natural voices (Ava, Andrew, Clara and many more) are only offered in Edge. Chrome only has the computer's built-in voices and Google's older online ones, which sound robotic whichever you pick; the voice menu says so when the browser has no natural voice. Edge is already on every Windows PC: load the same `simple-reader` folder there (steps above, with `edge://extensions`).
+
+The browser fills its voice list in after a page loads, and can add to it later; Simple Reader keeps up and moves to the better voice when it appears.
+
+To add more built-in voices on Windows: **Settings → Time & Language → Speech → Manage voices → Add voices**, then restart the browser.
 
 If a voice doesn't report word timing, highlighting follows an estimated pace so it never freezes (it may drift slightly).
 

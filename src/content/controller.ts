@@ -5,7 +5,7 @@ import { collectDomText, CollectedText } from './extract/domtext';
 import { buildTokenMap, findTokenByPhrase } from './extract/token-map';
 import { extractReadable, findContentRoot } from './extract/readability';
 import { chunkBySentence } from './speech/chunker';
-import { loadVoices, pickVoice, rankVoices } from './speech/voices';
+import { loadVoices, pickVoice, rankVoices, voiceNote, watchVoices } from './speech/voices';
 import { SpeechEngine } from './speech/engine';
 import { Highlighter } from './highlight/highlighter';
 import { OverlayHighlighter } from './highlight/overlay-highlighter';
@@ -40,7 +40,7 @@ export class Controller {
   private panel: OverlayPanel | null = null;
   private mode: Mode = 'overlay';
   private source: Source = 'page';
-  private voiceUri: string | null = null;
+  private voiceUri: string | null = null;  // the voice the user picked (saved); null = choose the best
   private rate = 1;
   private wordColor = '#ffd54a';
   private sentColor = 'rgba(255, 213, 74, 0.28)';
@@ -53,6 +53,7 @@ export class Controller {
   private rescanWhenIdle = false;   // the page changed while reading: re-scan once reading stops
   private resumeOffer: number | null = null; // token of the "resume" offer on screen, if any
   private playFrom: number | null = null;    // where ▶ starts after a quiet re-scan moved the words
+  private stopVoiceWatch: () => void = () => {};
   disposed = false;
 
   constructor() {
@@ -79,16 +80,19 @@ export class Controller {
       onNext: () => this.engine.nextSentence(),
       onRate: r => { this.rate = r; setSettings({ rate: r }); this.engine.setRate(r); },
       onVoice: uri => {
+        if (!uri) return;
         this.voiceUri = uri; setSettings({ defaultVoiceURI: uri });
-        const v = pickVoice(this.voices, uri, pageLang());
-        this.engine.load(this.map, chunkBySentence(this.map), v, this.rate);
-        this.engine.play(this.engine.currentToken());
+        // Keep the place: reloading the engine would send reading back to the top of the page.
+        this.engine.setVoice(this.voice());
+        if (this.engine.getState() === 'playing') this.play(this.engine.currentToken());
       },
       onSeekFraction: f => this.engine.seekToToken(Math.floor(f * Math.max(0, this.map.tokens.length - 1))),
       onToggleMode: () => this.toggleMode(),
       onRefresh: () => this.refresh(),
       onClose: () => this.close(),
     });
+    // The browser fills its voice list in after the page loads, and can add to it later on.
+    this.stopVoiceWatch = watchVoices(window.speechSynthesis, list => this.useVoices(list));
 
     // Keep the scan current without the ↻ button: new content, or a move to another page of a
     // single-page site, re-arms the reader by itself.
@@ -110,9 +114,7 @@ export class Controller {
     this.wordColor = s.wordColor; this.sentColor = s.sentenceColor;
     this.bar.setRate(this.rate);
     this.voices = await loadVoices(window.speechSynthesis);
-    const voice = pickVoice(this.voices, this.voiceUri, pageLang());
-    this.voiceUri = voice?.voiceURI ?? null;
-    this.bar.setVoices(rankVoices(this.voices, pageLang()), this.voiceUri);
+    this.showVoices();
 
     this.source = source;
     this.rescanWhenIdle = false; this.playFrom = null;
@@ -127,7 +129,7 @@ export class Controller {
     }
     if (this.highlighter instanceof InplaceHighlighter) this.attachInplaceClick();
 
-    this.engine.load(this.map, chunkBySentence(this.map), voice, this.rate);
+    this.engine.load(this.map, chunkBySentence(this.map), this.voice(), this.rate);
 
     // Page reads don't auto-play — the user taps a word to start (or resumes / presses ▶).
     // A selection is itself an explicit "read this now", so it plays immediately.
@@ -136,7 +138,7 @@ export class Controller {
       if (saved && saved > 0 && saved < this.map.tokens.length) { this.offerResume(saved); return; }
       this.showTapHint();
     } else {
-      this.engine.play();
+      this.play();
     }
   }
 
@@ -204,11 +206,11 @@ export class Controller {
     setSettings({ mode: this.mode });
     this.engine.stop();
     if (this.build('page', this.mode)) {
-      this.engine.load(this.map, chunkBySentence(this.map), pickVoice(this.voices, this.voiceUri, pageLang()), this.rate);
+      this.engine.load(this.map, chunkBySentence(this.map), this.voice(), this.rate);
       if (this.highlighter instanceof InplaceHighlighter) this.attachInplaceClick(); else this.detachInplaceClick();
       const target = findTokenByPhrase(this.map, phrase);
       const from = target >= 0 ? target : 0;
-      if (wasPlaying) this.engine.play(from);
+      if (wasPlaying) this.play(from);
       else { this.highlighter?.highlightWord(from); this.updateProgress(from); }
     }
   }
@@ -224,7 +226,7 @@ export class Controller {
     this.watcher.mark(this.pageText());
     if (!built) { alert('Simple Reader: nothing readable found here.'); return; }
     if (this.highlighter instanceof InplaceHighlighter) this.attachInplaceClick();
-    this.engine.load(this.map, chunkBySentence(this.map), pickVoice(this.voices, this.voiceUri, pageLang()), this.rate);
+    this.engine.load(this.map, chunkBySentence(this.map), this.voice(), this.rate);
     this.showTapHint(); // re-scan arms the new content; tap a word to start
   }
 
@@ -259,7 +261,7 @@ export class Controller {
       return;
     }
     if (this.highlighter instanceof InplaceHighlighter) this.attachInplaceClick();
-    this.engine.load(this.map, chunkBySentence(this.map), pickVoice(this.voices, this.voiceUri, pageLang()), this.rate);
+    this.engine.load(this.map, chunkBySentence(this.map), this.voice(), this.rate);
 
     if (offer != null && offer < this.map.tokens.length) { this.offerResume(offer); return; }
     const target = at > 0 && phrase.length ? findTokenByPhrase(this.map, phrase) : -1;
@@ -275,13 +277,38 @@ export class Controller {
     }
   }
 
+  /** The saved voice if the browser has it, otherwise the best one it has right now. */
+  private voice(): SpeechSynthesisVoice | null {
+    return pickVoice(this.voices, this.voiceUri, pageLang());
+  }
+  private showVoices() {
+    this.bar.setVoices(rankVoices(this.voices, pageLang()), this.voice()?.voiceURI ?? null, voiceNote(this.voices));
+  }
+  /**
+   * The browser's voice list changed (it is filled in after the page loads, and can grow later):
+   * show the new list and move to the best voice, or to the saved one if it has just appeared.
+   * Reading in progress switches at its next sentence.
+   */
+  private useVoices(list: SpeechSynthesisVoice[]) {
+    if (this.disposed || !list.length) return;
+    this.voices = list;
+    this.showVoices();
+    this.engine.setVoice(this.voice());
+  }
+  /** Start speaking, first catching up with voices the browser added without saying so. */
+  private play(from?: number) {
+    const list = window.speechSynthesis.getVoices();
+    if (list.length && list.length !== this.voices.length) this.useVoices(list);
+    this.engine.play(from);
+  }
+
   /** ▶/⏸ button and the play/pause keyboard shortcut. */
   playPause() {
     const st = this.engine.getState();
     if (st === 'playing') this.engine.pause();
     else if (st === 'paused') this.engine.resume();
-    else if (this.playFrom != null) this.engine.play(this.playFrom);
-    else this.engine.play();
+    else if (this.playFrom != null) this.play(this.playFrom);
+    else this.play();
   }
   private updateProgress(ti: number) {
     const f = this.map.tokens.length > 1 ? ti / (this.map.tokens.length - 1) : 0;
@@ -299,7 +326,7 @@ export class Controller {
     const fromStart = document.createElement('span'); fromStart.textContent = '   ·   Start over';
     fromStart.style.cssText = 'opacity:.85;text-decoration:underline;';
     b.appendChild(fromStart);
-    const go = (ti: number) => { this.clearStartCue(); this.engine.play(ti); };
+    const go = (ti: number) => { this.clearStartCue(); this.play(ti); };
     b.addEventListener('click', e => { if (e.target === fromStart) go(0); else go(tokenIndex); });
     this.startCue = b;
     this.resumeOffer = tokenIndex;
@@ -349,7 +376,7 @@ export class Controller {
     this.rescanWhenIdle = false; this.playFrom = null;
     if (!built || !(this.highlighter instanceof InplaceHighlighter)) return false;
     this.attachInplaceClick();
-    this.engine.load(this.map, chunkBySentence(this.map), pickVoice(this.voices, this.voiceUri, pageLang()), this.rate);
+    this.engine.load(this.map, chunkBySentence(this.map), this.voice(), this.rate);
     return true;
   }
   private attachInplaceClick() {
@@ -374,6 +401,7 @@ export class Controller {
     this.started = false;
     tellBackground('CLOSED');
     this.watcher.stop();
+    this.stopVoiceWatch();
     this.engine.stop();
     this.teardownReading();
     this.bar.destroy();
